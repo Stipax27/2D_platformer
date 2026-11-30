@@ -31,7 +31,12 @@ sprite platform;
 sprite attack;
 sprite fire;
 sprite Zombi;
+sprite health;
+sprite healthCurr;
+DWORD lastDamageTime = 0; // Время последнего получения урона
 
+bool isDead = false;
+DWORD deathTime = 0; // Время начала смерти (для отсчёта 2 секунд)
 float gravity = 5;
 
 struct {
@@ -50,6 +55,7 @@ HBITMAP knightRunFrames[3];
 HBITMAP knightAttackFrames[3];
 HBITMAP fireFrames[5];
 HBITMAP ZombiFrames[8];
+
 
 
 bool AttackOn = false;
@@ -127,6 +133,8 @@ void InitGame()
 	fire.hBitmap = (HBITMAP)LoadImageA(NULL, "Магия Огня1.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
 	Zombi.hBitmap = (HBITMAP)LoadImageA(NULL, "Зомби.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
     //enemy.hBitmap = (HBITMAP)LoadImageA(NULL, "racket_enemy.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+    health.hBitmap = (HBITMAP)LoadImageA(NULL, "Здоровье.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+    healthCurr.hBitmap = (HBITMAP)LoadImageA(NULL, "Здоровье1.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
     hBack = (HBITMAP)LoadImageA(NULL, "Деревня.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
     //------------------------------------------------------
 
@@ -189,6 +197,17 @@ void InitGame()
     InitAnimation(Zombi, ZombiFrames, 7, 5);
     //enemy.x = knite.x;//х координату оппонета ставим в ту же точку что и игрока
 
+    health.width = 400;
+    health.height = 74;
+    health.x = 100;
+    health.y = 100;
+    knite.HP = 10;
+
+    healthCurr.width = 260;
+    healthCurr.height = 42;
+    healthCurr.x = 170;
+    healthCurr.y = 115;
+
     platform.width = 300;
     platform.height = 100;
     platform.x = 150;
@@ -226,6 +245,9 @@ void ShowScore()
 
 void ProcessInput()
 {
+
+    if (isDead) return;
+
     bool moving = false;
 
     if (GetAsyncKeyState('A'))
@@ -256,7 +278,7 @@ void ProcessInput()
 
     if (knite.onGround && GetAsyncKeyState('W'))
     {
-        knite.vy = -20;
+        knite.vy = -25;
         knite.onGround = false;
     }
 
@@ -368,16 +390,55 @@ void ShowRacketAndBall()
     //    //в этом случае, мы смешиваем координаты ракетки и шарика в пропорции 9 к 1
     //    enemy.x = ball.x * .1 + enemy.x * .9;
     //}
-    
-    ShowBitmap(window.context, platform.x, platform.y, platform.width, platform.height, platform.hBitmap);//задний фон
+    ShowBitmap(window.context, health.x, health.y, health.width, health.height, health.hBitmap, true);
+
+    // 2. Рисуем заполненную часть (в зависимости от текущего HP)
+    // Рассчитываем ширину для отображения (от 0 до 260 пикселей)
+    int currentHealthWidth = (healthCurr.width * knite.HP) / 10;
+    if (currentHealthWidth < 0) currentHealthWidth = 0; // Защита от отрицательных значений
+
+    // Если HP > 0, рисуем цветную полоску
+    if (currentHealthWidth > 0) {
+        // Передаем обрезанную ширину (currentHealthWidth) вместо полной (healthCurr.width)
+        // Внимание: для этого может потребоваться немного изменить функцию ShowBitmap, 
+        // но если она использует StretchBlt, то координаты (x, y, w, h) сработают как обрезка.
+
+        ShowBitmap(window.context, healthCurr.x, healthCurr.y, currentHealthWidth, healthCurr.height, healthCurr.hBitmap);
+    }
+    //ShowBitmap(window.context, platform.x, platform.y, platform.width, platform.height, platform.hBitmap);//задний фон
 
     //ShowBitmap(window.context, enemy.x - knite.width / 2, 0, knite.width, knite.height, enemy.hBitmap);//ракетка оппонента
     //ShowBitmap(window.context, ball.x - ball.rad, ball.y - ball.rad, 2 * ball.rad, 2 * ball.rad, ball.hBitmap, true);// шарик
+    if (isDead) {
+        SetTextColor(window.context, RGB(255, 0, 0)); // Красный цвет
+        SetBkMode(window.context, TRANSPARENT);
+
+        // Создаем шрифт (100 - размер)
+        auto hFont = CreateFont(100, 0, 0, 0, FW_BOLD, 0, 0, 0, 0, 0, 0, 2, 0, "CALIBRI");
+        auto hTmp = (HFONT)SelectObject(window.context, hFont);
+
+        const char* text = "YOU DIED";
+        // Вычисляем реальную ширину текста для идеального центрирования
+        SIZE textSize;
+        GetTextExtentPoint32A(window.context, text, strlen(text), &textSize);
+
+        // Центрируем текст
+        int textX = (window.width - textSize.cx) / 2;
+        int textY = (window.height - textSize.cy) / 2;
+
+        TextOutA(window.context, textX, textY, text, strlen(text));
+
+        // Возвращаем старый шрифт и удаляем созданный (чтобы не было утечки памяти)
+        SelectObject(window.context, hTmp);
+        DeleteObject(hFont);
+    }
 }
 
 
 void CheckKniteAttackCollision()
 {
+    if (isDead) return;
+
 	if (AttackOn || (CurrentTime - attack.lastAttackTime < 500))
 	{
 		// Проверяем пересечение прямоугольников атаки и зомби
@@ -454,6 +515,7 @@ void ProcessKnightPhysics()
 }
 void UpdateZombiAnimation()
 {
+    if (isDead) return;
 	UpdateAnimation(Zombi);
 	// Логика движения зомби
    
@@ -469,6 +531,61 @@ void UpdateZombiAnimation()
 	}
     
 }
+
+// Функция получения урона
+void TakeDamage() {
+    knite.HP -= 1; // Отнимаем 1 HP
+
+    // Если HP закончилось
+    if (knite.HP <= 0) {
+        knite.HP = 0;
+        // Здесь можно добавить рестарт игры, экран смерти или выход
+    }
+}
+
+// Функция проверки касания зомби и игрока
+void CheckZombiCollision() {
+    // Проверяем пересечение прямоугольников (AABB)
+    if (knite.x < Zombi.x + Zombi.width &&
+        knite.x + knite.width > Zombi.x &&
+        knite.y < Zombi.y + Zombi.height &&
+        knite.y + knite.height > Zombi.y)
+    {
+        // Если враг касается и прошло больше 500 мс (0.5 сек) с последнего урона
+        if (CurrentTime - lastDamageTime >= 500) {
+            TakeDamage();
+            lastDamageTime = CurrentTime; // Запоминаем время удара
+
+            // Опционально: звук удара
+            // ProcessSound("hit.wav"); 
+        }
+    }
+}
+void Death() {
+    if (knite.HP <= 0 && !isDead) {
+        isDead = true;
+        deathTime = CurrentTime;
+    }
+
+    if (isDead) {
+        // Проверяем, прошло ли 2 секунды (2000 мс)
+        if (CurrentTime - deathTime >= 2000) {
+            // СБРОС ИГРЫ
+            isDead = false;
+            knite.HP = 10;
+            knite.x = window.width / 2.0f;
+            knite.y = window.height - knite.height - 80;
+            knite.vy = 0;
+
+            // Возрождаем зомби
+            Zombi.HP = 10;
+            Zombi.x = 100;
+            Zombi.y = window.height - Zombi.height - 80;
+
+            lastDamageTime = CurrentTime;
+        }
+    }
+}
 void ProcessRoom()
 {
     //обрабатываем стены, потолок и пол. принцип - угол падения равен углу отражения, а значит, для отскока мы можем просто инвертировать часть вектора движения шарика
@@ -477,6 +594,8 @@ void ProcessRoom()
     CheckFloor();
     UpdateZombiAnimation();
     CheckKniteAttackCollision();
+    CheckZombiCollision();
+    Death();
 }
 
 void ProcessBall()
@@ -493,6 +612,7 @@ void ProcessBall()
         ball.x = knite.x;
     }
 }
+
 
 void InitWindow()
 {
